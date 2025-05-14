@@ -1,0 +1,612 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Secure File Transfer</title>
+  <style>
+    body {
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      margin: 0;
+      padding: 20px;
+      background-color: #f5f5f5;
+      color: #333;
+    }
+    .container {
+      max-width: 800px;
+      margin: 0 auto;
+      background-color: white;
+      padding: 20px;
+      border-radius: 8px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+    }
+    h1, h2 {
+      color: #4a6ee0;
+    }
+    .section {
+      margin-bottom: 20px;
+      padding: 15px;
+      border-radius: 5px;
+      background-color: #f9f9f9;
+    }
+    .role-toggle {
+      display: flex;
+      margin-bottom: 20px;
+      gap: 10px;
+    }
+    button {
+      padding: 8px 16px;
+      background-color: #4a6ee0;
+      color: white;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+      transition: background-color 0.3s;
+    }
+    button:hover {
+      background-color: #3a5dcc;
+    }
+    button:disabled {
+      background-color: #cccccc;
+      cursor: not-allowed;
+    }
+    input, select {
+      padding: 8px;
+      margin: 5px 0;
+      width: 100%;
+      border: 1px solid #ddd;
+      border-radius: 4px;
+      box-sizing: border-box;
+    }
+    .progress-container {
+      width: 100%;
+      height: 20px;
+      background-color: #f0f0f0;
+      border-radius: 10px;
+      margin: 10px 0;
+      overflow: hidden;
+    }
+    .progress-bar {
+      height: 100%;
+      background-color: #4CAF50;
+      text-align: center;
+      line-height: 20px;
+      color: white;
+      width: 0%;
+      transition: width 0.3s;
+    }
+    .hidden {
+      display: none;
+    }
+    .peers-list {
+      margin-top: 10px;
+    }
+    .peer {
+      padding: 8px;
+      margin: 5px 0;
+      background-color: #e9f0fd;
+      border-radius: 4px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .file-info {
+      margin-top: 10px;
+      padding: 10px;
+      background-color: #e8f5e9;
+      border-radius: 4px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Secure File Transfer</h1>
+    
+    <div class="role-toggle">
+      <button id="hostBtn" class="active">Host a File</button>
+      <button id="receiverBtn">Receive a File</button>
+    </div>
+    
+    <!-- Host View -->
+    <div id="hostView" class="section">
+      <h2>Host a File</h2>
+      <div>
+        <label for="fileInput">Select a file to share:</label>
+        <input type="file" id="fileInput">
+      </div>
+      <div>
+        <label for="passwordInput">Set a password for sharing:</label>
+        <input type="password" id="passwordInput" placeholder="Password">
+      </div>
+      <button id="shareBtn" disabled>Start Sharing</button>
+      
+      <div id="fileDetails" class="hidden file-info">
+        <h3>File Ready to Share</h3>
+        <p id="fileName"></p>
+        <p id="fileSize"></p>
+        <p id="filePassword"></p>
+      </div>
+      
+      <div id="connectedPeers" class="hidden">
+        <h3>Connected Peers</h3>
+        <div id="peersList" class="peers-list"></div>
+      </div>
+    </div>
+    
+    <!-- Receiver View -->
+    <div id="receiverView" class="section hidden">
+      <h2>Receive a File</h2>
+      <div id="noFileHosted" class="hidden">
+        <p>No file is currently being hosted in this room.</p>
+      </div>
+      
+      <div id="fileAvailable" class="hidden">
+        <div class="file-info">
+          <h3>File Available</h3>
+          <p id="availableFileName"></p>
+          <p id="availableFileSize"></p>
+        </div>
+        
+        <div>
+          <label for="receivePasswordInput">Enter password to receive:</label>
+          <input type="password" id="receivePasswordInput" placeholder="Password">
+        </div>
+        <button id="requestFileBtn">Request File</button>
+        
+        <div id="transferStatus" class="hidden">
+          <h3>Transfer Progress</h3>
+          <div class="progress-container">
+            <div id="progressBar" class="progress-bar">0%</div>
+          </div>
+          <p id="transferInfo">Waiting to start transfer...</p>
+          <button id="downloadBtn" class="hidden">Download File</button>
+        </div>
+      </div>
+    </div>
+    
+    <!-- Status Messages -->
+    <div id="statusMessages" class="section">
+      <h3>Status</h3>
+      <div id="statusLog" style="max-height: 150px; overflow-y: auto;"></div>
+    </div>
+  </div>
+
+  <script type="module">
+    // Initialize WebSocket connection
+    const room = new WebsimSocket();
+    let currentRole = 'host';
+    let file = null;
+    let sharePassword = '';
+    let fileChunks = {};
+    let fileTransfers = {};
+    
+    // Element references
+    const hostView = document.getElementById('hostView');
+    const receiverView = document.getElementById('receiverView');
+    const hostBtn = document.getElementById('hostBtn');
+    const receiverBtn = document.getElementById('receiverBtn');
+    const fileInput = document.getElementById('fileInput');
+    const passwordInput = document.getElementById('passwordInput');
+    const shareBtn = document.getElementById('shareBtn');
+    const fileDetails = document.getElementById('fileDetails');
+    const fileName = document.getElementById('fileName');
+    const fileSize = document.getElementById('fileSize');
+    const filePassword = document.getElementById('filePassword');
+    const connectedPeers = document.getElementById('connectedPeers');
+    const peersList = document.getElementById('peersList');
+    const noFileHosted = document.getElementById('noFileHosted');
+    const fileAvailable = document.getElementById('fileAvailable');
+    const availableFileName = document.getElementById('availableFileName');
+    const availableFileSize = document.getElementById('availableFileSize');
+    const receivePasswordInput = document.getElementById('receivePasswordInput');
+    const requestFileBtn = document.getElementById('requestFileBtn');
+    const transferStatus = document.getElementById('transferStatus');
+    const progressBar = document.getElementById('progressBar');
+    const transferInfo = document.getElementById('transferInfo');
+    const downloadBtn = document.getElementById('downloadBtn');
+    const statusLog = document.getElementById('statusLog');
+    
+    // Constants
+    const CHUNK_SIZE = 1024 * 1024; // 1MB chunks
+    
+    // Initialize the application
+    async function init() {
+      await room.initialize();
+      addStatus(`Connected as ${room.peers[room.clientId].username}`);
+      
+      // Subscribe to presence updates
+      room.subscribePresence(handlePresenceUpdate);
+      
+      // Subscribe to room state updates
+      room.subscribeRoomState(handleRoomStateUpdate);
+      
+      // Set up presence update request handler
+      room.subscribePresenceUpdateRequests(handlePresenceUpdateRequests);
+      
+      // Set up message handler
+      room.onmessage = handleMessage;
+      
+      // Initialize UI state
+      updateUI();
+      
+      // Set initial presence
+      room.updatePresence({
+        role: 'host',
+        ready: false
+      });
+    }
+    
+    // UI Toggles
+    hostBtn.addEventListener('click', () => {
+      currentRole = 'host';
+      room.updatePresence({ role: 'host' });
+      updateUI();
+    });
+    
+    receiverBtn.addEventListener('click', () => {
+      currentRole = 'receiver';
+      room.updatePresence({ role: 'receiver' });
+      updateUI();
+    });
+    
+    // File Selection
+    fileInput.addEventListener('change', (e) => {
+      file = e.target.files[0];
+      if (file) {
+        shareBtn.disabled = passwordInput.value.trim() === '';
+        addStatus(`Selected file: ${file.name} (${formatFileSize(file.size)})`);
+      } else {
+        shareBtn.disabled = true;
+      }
+    });
+    
+    // Password Input
+    passwordInput.addEventListener('input', () => {
+      shareBtn.disabled = !file || passwordInput.value.trim() === '';
+    });
+    
+    // Share Button
+    shareBtn.addEventListener('click', async () => {
+      if (!file || passwordInput.value.trim() === '') return;
+      
+      sharePassword = passwordInput.value.trim();
+      
+      // Update room state with file metadata
+      room.updateRoomState({
+        fileSharing: {
+          available: true,
+          fileName: file.name,
+          fileSize: file.size,
+          fileType: file.type,
+          host: room.clientId
+        }
+      });
+      
+      // Update presence to indicate file is ready
+      room.updatePresence({
+        role: 'host',
+        ready: true,
+        hosting: {
+          fileName: file.name,
+          fileSize: file.size
+        }
+      });
+      
+      // Show file details
+      fileName.textContent = `File Name: ${file.name}`;
+      fileSize.textContent = `File Size: ${formatFileSize(file.size)}`;
+      filePassword.textContent = `Password: ${sharePassword}`;
+      fileDetails.classList.remove('hidden');
+      connectedPeers.classList.remove('hidden');
+      
+      addStatus(`Now sharing ${file.name}`);
+    });
+    
+    // Request File Button
+    requestFileBtn.addEventListener('click', () => {
+      const password = receivePasswordInput.value.trim();
+      if (password === '') return;
+      
+      const hostId = room.roomState.fileSharing?.host;
+      if (!hostId) return;
+      
+      // Request file from host with password
+      room.requestPresenceUpdate(hostId, {
+        type: 'passwordCheck',
+        password: password
+      });
+      
+      addStatus('Password sent to host. Waiting for verification...');
+    });
+    
+    // Download Button
+    downloadBtn.addEventListener('click', () => {
+      if (!fileTransfers.currentFile) return;
+      
+      const { fileName, fileType, chunks } = fileTransfers.currentFile;
+      
+      // Combine all chunks
+      const allChunks = [];
+      for (let i = 0; i < fileTransfers.currentFile.totalChunks; i++) {
+        if (!chunks[i]) {
+          addStatus('Error: File incomplete. Missing chunks.');
+          return;
+        }
+        allChunks.push(chunks[i]);
+      }
+      
+      // Create blob and download
+      const blob = new Blob(allChunks, { type: fileType });
+      const url = URL.createObjectURL(blob);
+      
+      // Create download link
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      
+      // Clean up
+      setTimeout(() => {
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      }, 100);
+      
+      addStatus(`File ${fileName} downloaded successfully.`);
+    });
+    
+    // Handle presence updates (peers joining/leaving)
+    function handlePresenceUpdate(presence) {
+      updatePeersList();
+      
+      // Check if we're in receiver mode and there's a file available
+      if (currentRole === 'receiver') {
+        updateReceiverView();
+      }
+    }
+    
+    // Handle room state updates (file availability)
+    function handleRoomStateUpdate(roomState) {
+      if (currentRole === 'receiver') {
+        updateReceiverView();
+      }
+    }
+    
+    // Handle presence update requests
+    function handlePresenceUpdateRequests(updateRequest, fromClientId) {
+      if (currentRole === 'host' && updateRequest.type === 'passwordCheck') {
+        const providedPassword = updateRequest.password;
+        
+        // Verify password
+        const isCorrect = providedPassword === sharePassword;
+        
+        // Send response to the requester
+        room.send({
+          type: 'passwordResponse',
+          targetClientId: fromClientId,
+          correct: isCorrect
+        });
+        
+        if (isCorrect) {
+          addStatus(`Correct password from ${room.peers[fromClientId].username}. Starting file transfer...`);
+          
+          // Start sending file chunks
+          sendFileChunks(fromClientId);
+        } else {
+          addStatus(`Incorrect password from ${room.peers[fromClientId].username}`);
+        }
+      }
+    }
+    
+    // Handle incoming messages
+    function handleMessage(event) {
+      const data = event.data;
+      
+      switch (data.type) {
+        case 'passwordResponse':
+          if (data.targetClientId === room.clientId) {
+            if (data.correct) {
+              addStatus('Password correct! Transfer starting...');
+              transferStatus.classList.remove('hidden');
+              
+              // Initialize file transfer
+              fileTransfers.currentFile = {
+                fileName: room.roomState.fileSharing.fileName,
+                fileSize: room.roomState.fileSharing.fileSize,
+                fileType: room.roomState.fileSharing.fileType,
+                chunks: {},
+                receivedChunks: 0,
+                totalChunks: Math.ceil(room.roomState.fileSharing.fileSize / CHUNK_SIZE)
+              };
+              
+              updateProgress(0);
+            } else {
+              addStatus('Incorrect password. Please try again.');
+            }
+          }
+          break;
+          
+        case 'fileChunk':
+          if (data.targetClientId === room.clientId) {
+            receiveFileChunk(data);
+          }
+          break;
+          
+        case 'transferComplete':
+          if (data.targetClientId === room.clientId) {
+            addStatus('File transfer complete!');
+            downloadBtn.classList.remove('hidden');
+          }
+          break;
+          
+        case 'connected':
+          addStatus(`${data.username} joined the room`);
+          break;
+          
+        case 'disconnected':
+          addStatus(`${data.username} left the room`);
+          break;
+      }
+    }
+    
+    // Send file chunks to a specific client
+    async function sendFileChunks(clientId) {
+      // Read the file in chunks and send
+      const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
+      
+      addStatus(`Sending ${file.name} to ${room.peers[clientId].username} (${totalChunks} chunks)`);
+      
+      for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+        const start = chunkIndex * CHUNK_SIZE;
+        const end = Math.min(start + CHUNK_SIZE, file.size);
+        const chunk = file.slice(start, end);
+        
+        // Convert chunk to array buffer
+        const buffer = await chunk.arrayBuffer();
+        
+        // Send chunk to the specific client
+        room.send({
+          type: 'fileChunk',
+          targetClientId: clientId,
+          chunkIndex: chunkIndex,
+          totalChunks: totalChunks,
+          chunkData: buffer
+        });
+        
+        // Add a small delay to avoid overloading
+        await new Promise(resolve => setTimeout(resolve, 50));
+        
+        // Update status every 10 chunks
+        if (chunkIndex % 10 === 0 || chunkIndex === totalChunks - 1) {
+          addStatus(`Sent chunk ${chunkIndex + 1}/${totalChunks} to ${room.peers[clientId].username}`);
+        }
+      }
+      
+      // Notify completion
+      room.send({
+        type: 'transferComplete',
+        targetClientId: clientId
+      });
+      
+      addStatus(`File transfer to ${room.peers[clientId].username} complete`);
+    }
+    
+    // Receive and process file chunk
+    function receiveFileChunk(data) {
+      if (!fileTransfers.currentFile) return;
+      
+      const { chunkIndex, totalChunks, chunkData } = data;
+      
+      // Store the chunk
+      fileTransfers.currentFile.chunks[chunkIndex] = chunkData;
+      fileTransfers.currentFile.receivedChunks++;
+      
+      // Update progress
+      const progress = Math.floor((fileTransfers.currentFile.receivedChunks / totalChunks) * 100);
+      updateProgress(progress);
+      
+      // Update status for significant progress points
+      if (progress % 10 === 0 || progress === 100) {
+        addStatus(`Received ${progress}% of file`);
+      }
+    }
+    
+    // Update the UI based on current role
+    function updateUI() {
+      if (currentRole === 'host') {
+        hostView.classList.remove('hidden');
+        receiverView.classList.add('hidden');
+        hostBtn.classList.add('active');
+        receiverBtn.classList.remove('active');
+      } else {
+        hostView.classList.add('hidden');
+        receiverView.classList.remove('hidden');
+        hostBtn.classList.remove('active');
+        receiverBtn.classList.add('active');
+        updateReceiverView();
+      }
+    }
+    
+    // Update the receiver view based on available files
+    function updateReceiverView() {
+      const fileSharing = room.roomState.fileSharing || {};
+      
+      if (fileSharing.available && fileSharing.host && fileSharing.host !== room.clientId) {
+        noFileHosted.classList.add('hidden');
+        fileAvailable.classList.remove('hidden');
+        
+        // Show file details
+        availableFileName.textContent = `File Name: ${fileSharing.fileName}`;
+        availableFileSize.textContent = `File Size: ${formatFileSize(fileSharing.fileSize)}`;
+        
+        addStatus(`File available: ${fileSharing.fileName}`);
+      } else {
+        noFileHosted.classList.remove('hidden');
+        fileAvailable.classList.add('hidden');
+        transferStatus.classList.add('hidden');
+      }
+    }
+    
+    // Update the progress bar
+    function updateProgress(percent) {
+      progressBar.style.width = `${percent}%`;
+      progressBar.textContent = `${percent}%`;
+      
+      if (percent === 100) {
+        transferInfo.textContent = 'Transfer complete! Click download to save the file.';
+      } else {
+        const received = (percent / 100) * fileTransfers.currentFile.fileSize;
+        transferInfo.textContent = `Received ${formatFileSize(received)} of ${formatFileSize(fileTransfers.currentFile.fileSize)}`;
+      }
+    }
+    
+    // Update the list of connected peers
+    function updatePeersList() {
+      peersList.innerHTML = '';
+      
+      Object.values(room.peers).forEach(peer => {
+        if (peer.id !== room.clientId) {
+          const peerDiv = document.createElement('div');
+          peerDiv.className = 'peer';
+          
+          const nameSpan = document.createElement('span');
+          nameSpan.textContent = peer.username;
+          
+          const roleSpan = document.createElement('span');
+          const peerPresence = room.presence[peer.id] || {};
+          roleSpan.textContent = peerPresence.role === 'host' ? 'Host' : 'Receiver';
+          
+          peerDiv.appendChild(nameSpan);
+          peerDiv.appendChild(roleSpan);
+          peersList.appendChild(peerDiv);
+        }
+      });
+      
+      if (peersList.children.length === 0) {
+        peersList.innerHTML = '<p>No peers connected</p>';
+      }
+    }
+    
+    // Format file size
+    function formatFileSize(bytes) {
+      if (bytes < 1024) return bytes + ' bytes';
+      else if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
+      else if (bytes < 1073741824) return (bytes / 1048576).toFixed(1) + ' MB';
+      else return (bytes / 1073741824).toFixed(1) + ' GB';
+    }
+    
+    // Add status message
+    function addStatus(message) {
+      const statusItem = document.createElement('div');
+      statusItem.textContent = `[${new Date().toLocaleTimeString()}] ${message}`;
+      statusLog.appendChild(statusItem);
+      statusLog.scrollTop = statusLog.scrollHeight;
+    }
+    
+    // Initialize the app
+    init();
+  </script>
+<script defer src="https://static.cloudflareinsights.com/beacon.min.js/v8c78df7c7c0f484497ecbca7046644da1771523124516" integrity="sha512-8DS7rgIrAmghBFwoOTujcf6D9rXvH8xm8JQ1Ja01h9QX8EzXldiszufYa4IFfKdLUKTTrnSFXLDkUEOTrZQ8Qg==" data-cf-beacon='{"version":"2024.11.0","token":"4c6229722a6346bc8eb5cb0e5eae5d41","server_timing":{"name":{"cfCacheStatus":true,"cfEdge":true,"cfExtPri":true,"cfL4":true,"cfOrigin":true,"cfSpeedBrain":true},"location_startswith":null}}' crossorigin="anonymous"></script>
+</body>
+</html>
+
